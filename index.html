@@ -1,0 +1,203 @@
+<!DOCTYPE html>
+<html lang="pt-br">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Congregação Parque Petrópolis</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js"></script>
+    <style>
+        body { background-color: #000; color: #fff; font-family: sans-serif; }
+        .input-dark { background-color: #1c1c1e; border: 1px solid #2c2c2e; border-radius: 0.5rem; padding: 0.8rem; width: 100%; color: white; font-size: 14px; }
+        .card-local { background-color: #121212; border-radius: 1rem; margin-bottom: 1.5rem; overflow: hidden; border: 1px solid #2c2c2e; }
+        .row-hora { display: flex; justify-content: space-between; align-items: center; padding: 0.8rem 1.2rem; border-bottom: 1px solid #1c1c1e; }
+        
+        /* CORES DE STATUS CORRIGIDAS */
+        .bg-reserva-master { background-color: rgba(220, 38, 38, 0.3); border-left: 4px solid #ef4444; }
+        .bg-bloqueado-filho { background-color: rgba(153, 27, 27, 0.2); border-left: 4px solid #991b1b; }
+        .text-status-red { color: #fca5a5; font-weight: bold; text-transform: uppercase; font-size: 10px; letter-spacing: 1px; }
+    </style>
+</head>
+<body class="p-4 max-w-md mx-auto">
+
+    <header class="text-center mb-6 pt-4 border-b border-zinc-800 pb-6">
+        <h1 class="text-xl font-bold uppercase tracking-wider">Congregação Parque Petrópolis</h1>
+        <p class="text-zinc-500 text-xs mt-1">SISTEMA DE AGENDAMENTO</p>
+    </header>
+
+    <div class="bg-zinc-900 border border-zinc-800 p-4 rounded-xl mb-4 space-y-3">
+        <label class="text-[10px] font-bold text-blue-400 uppercase tracking-widest px-1 text-center block">Relatório Organizado</label>
+        <div class="grid grid-cols-2 gap-2">
+            <input type="date" id="relatorioInicio" class="input-dark py-2">
+            <input type="date" id="relatorioFim" class="input-dark py-2">
+        </div>
+        <button onclick="gerarRelatorio()" class="w-full bg-blue-700 hover:bg-blue-800 py-3 rounded-lg font-bold text-sm transition">
+            📄 Gerar Relatório por Território
+        </button>
+    </div>
+
+    <div class="space-y-3 mb-6 bg-zinc-900/50 p-4 rounded-xl border border-zinc-800">
+        <label class="text-[10px] text-zinc-500 uppercase font-bold px-1 text-center block">Nova Reserva</label>
+        <input type="date" id="dataInput" class="input-dark">
+        <div class="grid grid-cols-2 gap-2">
+            <input type="text" id="nome1" placeholder="Publicador 1" class="input-dark">
+            <input type="text" id="nome2" placeholder="Publicador 2" class="input-dark">
+        </div>
+    </div>
+
+    <div id="displayContainer"></div>
+
+    <script type="module">
+        import { initializeApp } from "https://www.gstatic.com/firebasejs/10.8.0/firebase-app.js";
+        import { getFirestore, collection, onSnapshot, addDoc, deleteDoc, doc } from "https://www.gstatic.com/firebasejs/10.8.0/firebase-firestore.js";
+
+        const firebaseConfig = {
+            apiKey: "SUA_API_KEY",
+            authDomain: "SEU_PROJETO.firebaseapp.com",
+            projectId: "SEU_PROJETO_ID",
+            storageBucket: "SEU_PROJETO.appspot.com",
+            messagingSenderId: "SENDER_ID",
+            appId: "APP_ID"
+        };
+
+        const app = initializeApp(firebaseConfig);
+        const db = getFirestore(app);
+        const SENHA_MESTRA = "parque2026";
+        
+        const locais = ["carrinho Genário", "carrinho Bosque", "carrinho nova", "display Genário"];
+        
+        const gerarHorarios = () => {
+            const lista = [];
+            for (let h = 6; h <= 18; h++) {
+                lista.push(`${h < 10 ? '0' + h : h}:00`, `${h < 10 ? '0' + h : h}:30`);
+            }
+            lista.push("19:00");
+            return lista;
+        };
+        
+        const horariosBase = gerarHorarios();
+        let todasReservas = [];
+
+        onSnapshot(collection(db, "reservas"), (snapshot) => {
+            todasReservas = snapshot.docs.map(d => ({ ...d.data(), id: d.id }));
+            renderizarDisplay();
+        });
+
+        window.fazerReserva = async (local, horaInicio) => {
+            const data = document.getElementById('dataInput').value;
+            const n1 = document.getElementById('nome1').value;
+            const n2 = document.getElementById('nome2').value;
+
+            if (!data || !n1) return alert("Preencha data e nome.");
+
+            const [h, m] = horaInicio.split(':').map(Number);
+            const totalMinutosInicio = h * 60 + m;
+            const totalMinutosFim = totalMinutosInicio + 120; 
+
+            const hFim = Math.floor(totalMinutosFim / 60);
+            const mFim = totalMinutosFim % 60;
+            const horaFimStr = `${hFim < 10 ? '0' + hFim : hFim}:${mFim === 0 ? '00' : '30'}`;
+
+            try {
+                await addDoc(collection(db, "reservas"), {
+                    data, local, horario: `${horaInicio}-${horaFimStr}`,
+                    tInicio: totalMinutosInicio, tFim: totalMinutosFim,
+                    publicador1: n1, publicador2: n2
+                });
+            } catch (e) { alert("Erro."); }
+        };
+
+        window.cancelarReserva = async (id) => {
+            const senha = prompt("Senha para excluir:");
+            if (senha === SENHA_MESTRA) await deleteDoc(doc(db, "reservas", id));
+            else if (senha !== null) alert("Incorreta!");
+        };
+
+        function renderizarDisplay() {
+            const container = document.getElementById('displayContainer');
+            const dataFiltro = document.getElementById('dataInput').value;
+            if(!dataFiltro) { container.innerHTML = '<p class="text-center text-zinc-600 py-10">Selecione uma data</p>'; return; }
+            
+            container.innerHTML = '';
+
+            locais.forEach(local => {
+                let htmlLocal = `<div class="card-local">
+                    <div class="bg-zinc-900 p-4 font-bold border-b border-zinc-800 text-[11px] tracking-widest text-blue-400 uppercase">${local}</div>`;
+
+                horariosBase.forEach(hora => {
+                    const [h, m] = hora.split(':').map(Number);
+                    const tAtual = h * 60 + m;
+                    
+                    const master = todasReservas.find(r => r.local === local && r.data === dataFiltro && r.tInicio === tAtual);
+                    // CORREÇÃO: tAtual <= r.tFim garante que o horário final (ex: 08:30) também fique vermelho
+                    const bloqueado = todasReservas.find(r => r.local === local && r.data === dataFiltro && tAtual > r.tInicio && tAtual <= r.tFim);
+
+                    let statusClass = master ? "bg-reserva-master" : (bloqueado ? "bg-bloqueado-filho" : "");
+
+                    htmlLocal += `<div class="row-hora ${statusClass}">
+                        <span class="text-xs font-semibold ${master || bloqueado ? 'text-red-500' : 'text-zinc-500'}">${hora}</span>
+                        ${master ? 
+                            `<div class="flex items-center gap-2">
+                                <div class="text-right">
+                                    <p class="text-[10px] text-red-400 font-bold leading-tight">${master.publicador1}</p>
+                                    <p class="text-[9px] text-zinc-500">${master.publicador2 || ''}</p>
+                                </div>
+                                <button onclick="cancelarReserva('${master.id}')" class="bg-red-600 text-white w-6 h-6 rounded flex items-center justify-center font-bold">×</button>
+                             </div>` : 
+                            bloqueado ? `<span class="text-status-red">Ocupado</span>` :
+                            `<button onclick="fazerReserva('${local}', '${hora}')" class="bg-zinc-800 text-[9px] px-4 py-2 rounded-lg font-bold hover:bg-zinc-700 transition">RESERVAR</button>`
+                        }
+                    </div>`;
+                });
+                container.innerHTML += htmlLocal + `</div>`;
+            });
+        }
+
+        window.gerarRelatorio = () => {
+            const inicio = document.getElementById('relatorioInicio').value;
+            const fim = document.getElementById('relatorioFim').value;
+            if (!inicio || !fim) return alert("Selecione as datas.");
+            
+            const { jsPDF } = window.jspdf;
+            const doc = new jsPDF();
+            
+            doc.setFontSize(14);
+            doc.text("RELATÓRIO DE TESTEMUNHO PÚBLICO - PARQUE PETRÓPOLIS", 10, 15);
+            doc.setFontSize(10);
+            doc.text(`Período: ${inicio} até ${fim}`, 10, 22);
+            doc.line(10, 25, 200, 25);
+
+            let y = 35;
+            
+            // Separação por Local no Relatório
+            locais.forEach(local => {
+                const reservasLocal = todasReservas.filter(r => r.local === local && r.data >= inicio && r.data <= fim)
+                                                   .sort((a,b) => a.data.localeCompare(b.data) || a.tInicio - b.tInicio);
+                
+                if (reservasLocal.length > 0) {
+                    if (y > 250) { doc.addPage(); y = 20; }
+                    
+                    doc.setFont(undefined, 'bold');
+                    doc.setFillColor(240, 240, 240);
+                    doc.rect(10, y-5, 190, 7, 'F');
+                    doc.text(`TERRITÓRIO: ${local.toUpperCase()}`, 12, y);
+                    doc.setFont(undefined, 'normal');
+                    y += 10;
+
+                    reservasLocal.forEach(r => {
+                        if (y > 280) { doc.addPage(); y = 20; }
+                        doc.text(`${r.data} | ${r.horario}`, 15, y);
+                        doc.text(`- ${r.publicador1} ${r.publicador2 ? '/ ' + r.publicador2 : ''}`, 60, y);
+                        y += 8;
+                    });
+                    y += 10; // Espaço entre territórios
+                }
+            });
+
+            doc.save(`Relatorio_ParquePetropolis.pdf`);
+        };
+
+        document.getElementById('dataInput').addEventListener('change', renderizarDisplay);
+    </script>
+</body>
+</html>
